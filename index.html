@@ -1,0 +1,683 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Staff Glide Game - 20 Levels</title>
+<style>
+  body { margin:0; background:#202020; color:#eee; font-family:sans-serif; user-select:none; }
+  canvas { background:#333; display:block; margin: 0 auto; }
+  #ui {
+    width: 100%; max-width: 1200px; margin: 10px auto; 
+    display: flex; justify-content: space-between; align-items: center; 
+    flex-wrap: wrap; gap: 10px;
+  }
+  #customization, #level-info {
+    background: #444; padding: 8px 12px; border-radius: 6px;
+  }
+  label { margin-right: 10px; cursor:pointer; }
+  button {
+    background: #666; border:none; color:#eee; padding: 6px 12px;
+    font-size: 1rem; border-radius: 5px; cursor: pointer;
+  }
+  button:hover { background: #888; }
+  #message {
+    width: 100%; text-align: center; margin-top: 8px; min-height: 20px; font-weight: bold;
+  }
+</style>
+</head>
+<body>
+
+<div id="ui">
+  <div id="customization">
+    <strong>Character Color:</strong>
+    <label><input type="radio" name="charColor" value="#3498db" checked /> Blue</label>
+    <label><input type="radio" name="charColor" value="#e74c3c" /> Red</label>
+    <label><input type="radio" name="charColor" value="#2ecc71" /> Green</label>
+    <label><input type="radio" name="charColor" value="#f1c40f" /> Yellow</label>
+    &nbsp;&nbsp;
+    <strong>Staff Type:</strong>
+    <label><input type="radio" name="staffType" value="glide" checked /> Glide</label>
+    <label><input type="radio" name="staffType" value="bounce" /> Bounce</label>
+    <label><input type="radio" name="staffType" value="shield" /> Shield</label>
+  </div>
+  <div id="level-info">
+    <span id="levelDisplay">Level: 1 / 20</span>
+    <button id="restartBtn">Restart Level</button>
+  </div>
+</div>
+<div id="message"></div>
+
+<canvas id="game"></canvas>
+
+<script>
+(() => {
+  const canvas = document.getElementById('game');
+  const ctx = canvas.getContext('2d');
+  const W = canvas.width = 1200;
+  const H = canvas.height = 600;
+
+  const messageDisplay = document.getElementById('message');
+  const levelDisplay = document.getElementById('levelDisplay');
+  const restartBtn = document.getElementById('restartBtn');
+  const charColorInputs = document.querySelectorAll('input[name="charColor"]');
+  const staffTypeInputs = document.querySelectorAll('input[name="staffType"]');
+
+  const gravity = 0.7;
+  const keys = { left:false, right:false, up:false, down:false, useStaff:false };
+
+  // Helper functions
+  function rectsOverlap(r1, r2) {
+    return !(r2.x > r1.x + r1.w ||
+             r2.x + r2.w < r1.x ||
+             r2.y > r1.y + r1.h ||
+             r2.y + r2.h < r1.y);
+  }
+
+  // Classes
+  class Platform {
+    constructor(x,y,w,h){
+      this.x = x; this.y = y; this.w = w; this.h = h;
+    }
+    draw(){
+      ctx.fillStyle = '#888';
+      ctx.fillRect(this.x,this.y,this.w,this.h);
+      ctx.strokeStyle = '#555';
+      ctx.strokeRect(this.x,this.y,this.w,this.h);
+    }
+  }
+
+  class MovingPlatform extends Platform {
+    constructor(x,y,w,h,range,speed,horizontal=true){
+      super(x,y,w,h);
+      this.startX = x;
+      this.startY = y;
+      this.range = range;
+      this.speed = speed;
+      this.horizontal = horizontal;
+      this.dir = 1;
+    }
+    update(){
+      if(this.horizontal){
+        this.x += this.speed * this.dir;
+        if(this.x > this.startX + this.range || this.x < this.startX){
+          this.dir *= -1;
+          this.x += this.speed * this.dir;
+        }
+      } else {
+        this.y += this.speed * this.dir;
+        if(this.y > this.startY + this.range || this.y < this.startY){
+          this.dir *= -1;
+          this.y += this.speed * this.dir;
+        }
+      }
+    }
+    draw(){
+      ctx.fillStyle = '#aab';
+      ctx.fillRect(this.x,this.y,this.w,this.h);
+      ctx.strokeStyle = '#778';
+      ctx.strokeRect(this.x,this.y,this.w,this.h);
+    }
+  }
+
+  class Spike {
+    constructor(x,y,w,h){
+      this.x = x; this.y = y; this.w = w; this.h = h;
+    }
+    draw(){
+      ctx.fillStyle = '#c33';
+      const spikeCount = Math.floor(this.w / 20);
+      for(let i=0; i<spikeCount; i++){
+        const spikeX = this.x + i*20;
+        ctx.beginPath();
+        ctx.moveTo(spikeX, this.y + this.h);
+        ctx.lineTo(spikeX + 10, this.y);
+        ctx.lineTo(spikeX + 20, this.y + this.h);
+        ctx.closePath();
+        ctx.fill();
+        ctx.strokeStyle = '#800';
+        ctx.stroke();
+      }
+    }
+  }
+
+  class Enemy {
+    constructor(x,y,w,h,range,speed,damage){
+      this.x = x; this.y = y; this.w = w; this.h = h;
+      this.startX = x;
+      this.range = range;
+      this.speed = speed;
+      this.dir = 1;
+      this.damage = damage;
+      this.dead = false;
+    }
+    update(){
+      if(this.dead) return;
+      this.x += this.speed * this.dir;
+      if(this.x > this.startX + this.range || this.x < this.startX){
+        this.dir *= -1;
+        this.x += this.speed * this.dir;
+      }
+    }
+    draw(){
+      if(this.dead) return;
+      ctx.fillStyle = '#d22';
+      ctx.fillRect(this.x,this.y,this.w,this.h);
+      ctx.strokeStyle = '#800';
+      ctx.strokeRect(this.x,this.y,this.w,this.h);
+      // Eyes
+      ctx.fillStyle = '#000';
+      ctx.fillRect(this.x+8,this.y+10,6,6);
+      ctx.fillRect(this.x+this.w-14,this.y+10,6,6);
+    }
+  }
+
+  class Player {
+    constructor(){
+      this.w = 40;
+      this.h = 60;
+      this.x = 50;
+      this.y = H - 40 - this.h;
+      this.vx = 0;
+      this.vy = 0;
+      this.speed = 5;
+      this.jumpPower = 14;
+      this.onGround = false;
+      this.health = 100;
+      this.dead = false;
+      this.color = '#3498db';
+      this.staffType = 'glide';
+      this.staffActive = false;
+      this.bounceBoost = 0;
+      this.shieldActive = false;
+    }
+    reset(){
+      this.x = 50;
+      this.y = H - 40 - this.h;
+      this.vx = 0;
+      this.vy = 0;
+      this.health = 100;
+      this.dead = false;
+      this.onGround = false;
+      this.staffActive = false;
+      this.bounceBoost = 0;
+      this.shieldActive = false;
+    }
+    draw(){
+      ctx.fillStyle = this.color;
+      ctx.fillRect(this.x,this.y,this.w,this.h);
+      // Staff: Draw differently by type
+      ctx.strokeStyle = this.color;
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      if(this.staffType === 'glide'){
+        // Umbrella-like staff: circle on a stick
+        ctx.moveTo(this.x + this.w/2, this.y + this.h/2);
+        ctx.lineTo(this.x + this.w/2, this.y + this.h + 10);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(this.x + this.w/2, this.y + this.h + 10, 15, Math.PI, 2*Math.PI);
+        ctx.stroke();
+      } else if(this.staffType === 'bounce'){
+        // Spring staff: zigzag line
+        let startX = this.x + this.w/2;
+        let startY = this.y + this.h;
+        ctx.moveTo(startX, startY);
+        for(let i=0; i<6; i++){
+          let dx = (i%2 === 0) ? 10 : -10;
+          ctx.lineTo(startX + dx, startY + i*5 + 5);
+        }
+        ctx.stroke();
+      } else if(this.staffType === 'shield'){
+        // Shield staff: vertical staff with a circle shield
+        ctx.moveTo(this.x + this.w/2, this.y + this.h/2);
+        ctx.lineTo(this.x + this.w/2, this.y + this.h + 15);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(this.x + this.w/2, this.y + this.h + 25, 15, 0, 2*Math.PI);
+        ctx.stroke();
+      }
+      ctx.lineWidth = 1;
+    }
+    jump(){
+      if(this.onGround && !this.dead){
+        this.vy = -this.jumpPower - this.bounceBoost;
+        this.onGround = false;
+        this.bounceBoost = 0;
+      }
+    }
+    update(platforms, movingPlatforms, spikes, enemies){
+      if(this.dead) return;
+
+      // Horizontal movement
+      if(keys.left) this.vx = -this.speed;
+      else if(keys.right) this.vx = this.speed;
+      else this.vx = 0;
+
+      // Staff usage
+      this.staffActive = keys.useStaff && !this.onGround;
+
+      // Apply gravity
+      if(this.staffActive && this.staffType === 'glide'){
+        // Slow fall by half
+        this.vy += gravity * 0.3;
+      } else {
+        this.vy += gravity;
+      }
+
+      // Position update
+      this.x += this.vx;
+      this.y += this.vy;
+
+      // Boundaries left/right
+      if(this.x < 0) this.x = 0;
+      if(this.x + this.w > W) this.x = W - this.w;
+
+      // Collision detection with platforms (static + moving)
+      this.onGround = false;
+      let platformsAll = platforms.concat(movingPlatforms);
+      for(let plat of platformsAll){
+        if(this.vy >= 0 && 
+          this.x + this.w > plat.x && this.x < plat.x + plat.w &&
+          this.y + this.h >= plat.y && this.y + this.h <= plat.y + plat.h){
+            this.y = plat.y - this.h;
+            this.vy = 0;
+            this.onGround = true;
+            // Bounce boost for bounce staff when holding staff active and landing
+            if(this.staffActive && this.staffType === 'bounce'){
+              this.bounceBoost = 10;
+            } else {
+              this.bounceBoost = 0;
+            }
+        }
+      }
+
+      // Prevent falling below floor
+      if(this.y + this.h > H){
+        this.y = H - this.h;
+        this.vy = 0;
+        this.onGround = true;
+        this.bounceBoost = 0;
+      }
+
+      // Collide with spikes
+      for(let spike of spikes){
+        if(rectsOverlap(this, spike)){
+          this.takeDamage(0.8);
+          // Knockback slightly upward and backward on damage
+          this.vy = -8;
+          this.x -= 10 * (keys.right ? 1 : -1);
+        }
+      }
+
+      // Collide with enemies
+      for(let enemy of enemies){
+        if(enemy.dead) continue;
+        if(rectsOverlap(this, enemy)){
+          if(this.staffActive && this.staffType === 'shield'){
+            // Reduced damage when shield active
+            this.takeDamage(enemy.damage * 0.3);
+          } else {
+            this.takeDamage(enemy.damage);
+          }
+          // Knockback
+          this.vy = -10;
+          this.x -= 15 * (enemy.dir);
+        }
+      }
+
+      // Death
+      if(this.health <= 0){
+        this.dead = true;
+        messageDisplay.textContent = "You died! Press Restart to try again.";
+      }
+    }
+    takeDamage(amount){
+      if(this.dead) return;
+      this.health -= amount;
+      if(this.health < 0) this.health = 0;
+    }
+  }
+
+  // LEVELS SETUP
+
+  // Predefine 1-5 manually for control & fun design
+  const levels = [
+    // Level 1: simple ground and goal
+    {
+      platforms: [
+        new Platform(0, H-40, W, 40),
+      ],
+      movingPlatforms: [],
+      spikes: [ new Spike(400, H-40-20, 100, 20) ],
+      enemies: []
+    },
+    // Level 2: some jumps & moving platform
+    {
+      platforms: [
+        new Platform(0, H-40, 250, 40),
+        new Platform(450, H-120, 250, 40),
+        new Platform(750, H-80, 180, 40),
+        new Platform(1000, H-40, W-1000, 40),
+      ],
+      movingPlatforms: [
+        new MovingPlatform(260, H-70, 150, 20, 220, 3)
+      ],
+      spikes: [
+        new Spike(440, H-120-20, 70, 20)
+      ],
+      enemies: []
+    },
+    // Level 3: more moving platforms & spikes
+    {
+      platforms: [
+        new Platform(0, H-40, 200, 40),
+        new Platform(450, H-140, 250, 40),
+        new Platform(700, H-80, 150, 40),
+        new Platform(950, H-40, W-950, 40)
+      ],
+      movingPlatforms: [
+        new MovingPlatform(180, H-90, 150, 20, 250, 3)
+      ],
+      spikes: [
+        new Spike(180, H-90-20, 150, 20)
+      ],
+      enemies: []
+    },
+    // Level 4: enemies introduced
+    {
+      platforms: [
+        new Platform(0, H-40, 200, 40),
+        new Platform(350, H-150, 250, 40),
+        new Platform(650, H-80, 180, 40),
+        new Platform(900, H-40, W-900, 40)
+      ],
+      movingPlatforms: [
+        new MovingPlatform(200, H-90, 150, 20, 230, 3, true)
+      ],
+      spikes: [
+        new Spike(300, H-40-20, 70, 20)
+      ],
+      enemies: [
+        new Enemy(360, H-190, 40, 40, 120, 3.5, 10)
+      ]
+    },
+    // Level 5: combo of moving platforms and enemies
+    {
+      platforms: [
+        new Platform(0, H-40, 150, 40),
+        new Platform(320, H-120, 200, 40),
+        new Platform(600, H-200, 200, 40),
+        new Platform(900, H-140, 200, 40),
+        new Platform(1150, H-40, W-1150, 40)
+      ],
+      movingPlatforms: [
+        new MovingPlatform(150, H-80, 180, 20, 220, 3, true),
+        new MovingPlatform(610, H-240, 150, 20, 200, 3.2)
+      ],
+      spikes: [
+        new Spike(250, H-40-20, 100, 20),
+        new Spike(850, H-140-20, 70, 20)
+      ],
+      enemies: [
+        new Enemy(350, H-160, 40, 40, 150, 4, 12),
+        new Enemy(620, H-250, 40, 40, 190, 3.5, 10),
+        new Enemy(920, H-180, 40, 40, 140, 3.8, 12)
+      ]
+    },
+  ];
+
+  // Fixed Level 6 manually tuned (better spawn points)
+  levels[5] = {
+    platforms: [
+      new Platform(0, H - 40, 180, 40),              // Start ground platform
+      new Platform(280, H - 100, 180, 40),           // Elevated platform 1
+      new Platform(520, H - 160, 180, 40),           // Elevated platform 2
+      new Platform(780, H - 120, 220, 40),           // Elevated platform 3
+      new Platform(W - 250, H - 40, 250, 40)         // Final goal platform
+    ],
+    movingPlatforms: [
+      new MovingPlatform(300, H - 130, 120, 20, 180, 3, true),  // Horizontal moving platform on elevated platforms
+      new MovingPlatform(620, H - 190, 150, 20, 200, 2.5)       // Another moving platform
+    ],
+    spikes: [
+      new Spike(150, H - 40 - 20, 50, 20),          // Spike on starting platform edge (reachable to avoid unfair death)
+      new Spike(550, H - 160 - 20, 60, 20)          // Spike near elevated platform 2
+    ],
+    enemies: [
+      new Enemy(320, H - 140, 40, 40, 120, 3, 12), // Enemy patrolling on or near platform 1
+      new Enemy(670, H - 230, 40, 40, 160, 2.8, 15) // Enemy near platform 3 and moving platform
+    ]
+  };
+
+  // Generate Levels 7-20 with better random but tuned to be harder & varied
+  function generateHardLevel(levelNum){
+    // Increasing complexity and length with levelNum
+    const platCount = 5 + Math.min(levelNum, 15);
+    const baseHeight = H - 40;
+    const platforms = [];
+    const movingPlatforms = [];
+    const spikes = [];
+    const enemies = [];
+
+    // Generate base ground platform (start)
+    platforms.push(new Platform(0, baseHeight, 200, 40));
+
+    let lastX = 0;
+    let lastY = baseHeight - 40;
+    for(let i=1; i<platCount; i++){
+      let gap = 180 + Math.random() * 120;
+      let x = lastX + gap;
+      // Vary Y between baseHeight-200 and baseHeight-40
+      let y = baseHeight - 40 - (Math.random() * Math.min(200, levelNum * 10));
+      y = Math.min(baseHeight - 40, Math.max(baseHeight - 220, y));
+      // Make sure y not too low to keep jumpable
+      if(y > lastY + 100) y = lastY + 70;
+      if(y < lastY - 100) y = lastY - 70;
+
+      // Platform width varies with level num
+      let width = 150 + Math.random() * (100 - levelNum*3);
+      width = Math.max(80, width);
+
+      platforms.push(new Platform(x, y, width, 40));
+      lastX = x;
+      lastY = y;
+
+      // Add moving platform every 3rd platform for more challenge (starting at level 10)
+      if(levelNum >= 10 && i % 3 === 0){
+        let mpX = x + Math.random() * 50;
+        let mpY = y - 50 - Math.random() * 80;
+        let mpW = 100;
+        let mpRange = 200;
+        let mpSpeed = 2 + Math.random() * 2;
+        let horizontal = Math.random() > 0.5;
+        movingPlatforms.push(new MovingPlatform(mpX, mpY, mpW, 20, mpRange, mpSpeed, horizontal));
+      }
+
+      // Add spikes randomly on some platforms except first and last
+      if(i > 1 && Math.random() < 0.4){
+        let spikeX = x + Math.random() * (width - 60);
+        spikes.push(new Spike(spikeX, y - 20, 60, 20));
+      }
+
+      // Add enemies starting from level 8, random on platform
+      if(levelNum >= 8 && Math.random() < 0.5){
+        let enemyX = x + Math.random() * (width - 40);
+        enemies.push(new Enemy(enemyX, y - 40, 40, 40, 150 + Math.random()*100, 2 + Math.random()*3, 10 + Math.floor(levelNum/2)));
+      }
+    }
+
+    // Add final ground platform to reach goal
+    platforms.push(new Platform(lastX + 200, baseHeight, W - (lastX + 200), 40));
+
+    return {platforms, movingPlatforms, spikes, enemies};
+  }
+
+  for(let lvl=7; lvl<=20; lvl++){
+    levels[lvl-1] = generateHardLevel(lvl);
+  }
+
+  // GAME STATE
+  let currentLevel = 0;
+  let player = new Player();
+
+  // UI update
+  function updateUI(){
+    levelDisplay.textContent = `Level: ${currentLevel+1} / ${levels.length}`;
+    messageDisplay.textContent = player.dead ? "You died! Press Restart to try again." : "";
+  }
+
+  // Handle customization UI
+  function applyCustomization(){
+    for(const c of charColorInputs){
+      if(c.checked){
+        player.color = c.value;
+        break;
+      }
+    }
+    for(const s of staffTypeInputs){
+      if(s.checked){
+        player.staffType = s.value;
+        break;
+      }
+    }
+  }
+  charColorInputs.forEach(inp => inp.addEventListener('change', () => {
+    applyCustomization();
+  }));
+  staffTypeInputs.forEach(inp => inp.addEventListener('change', () => {
+    applyCustomization();
+  }));
+
+  restartBtn.addEventListener('click', () => {
+    player.reset();
+    loadLevel(currentLevel);
+    updateUI();
+  });
+
+  // Load a level data into the game state
+  let levelData = null;
+  function loadLevel(levelIndex){
+    levelData = levels[levelIndex];
+    player.reset();
+    player.x = 50;
+    player.y = H - 40 - player.h;
+    applyCustomization();
+    updateUI();
+  }
+
+  // Input listeners
+  window.addEventListener('keydown', e => {
+    if(e.repeat) return;
+    switch(e.code){
+      case 'ArrowLeft':
+      case 'KeyA': keys.left = true; break;
+      case 'ArrowRight':
+      case 'KeyD': keys.right = true; break;
+      case 'ArrowUp':
+      case 'KeyW':
+      case 'Space':
+        keys.up = true;
+        player.jump();
+        break;
+      case 'ShiftLeft':
+      case 'ShiftRight':
+        keys.useStaff = true;
+        break;
+    }
+  });
+  window.addEventListener('keyup', e => {
+    switch(e.code){
+      case 'ArrowLeft':
+      case 'KeyA': keys.left = false; break;
+      case 'ArrowRight':
+      case 'KeyD': keys.right = false; break;
+      case 'ArrowUp':
+      case 'KeyW':
+      case 'Space':
+        keys.up = false;
+        break;
+      case 'ShiftLeft':
+      case 'ShiftRight':
+        keys.useStaff = false;
+        break;
+    }
+  });
+
+  // Check if player reached goal (end of level)
+  function checkGoal(){
+    // Goal is last platform on ground level far right
+    const lastPlat = levelData.platforms[levelData.platforms.length-1];
+    if(player.x + player.w >= lastPlat.x){
+      return true;
+    }
+    return false;
+  }
+
+  // Main game loop
+  function loop(){
+    ctx.clearRect(0,0,W,H);
+
+    // Update moving platforms
+    levelData.movingPlatforms.forEach(mp => mp.update());
+
+    // Update enemies
+    levelData.enemies.forEach(en => en.update());
+
+    // Update player
+    player.update(levelData.platforms, levelData.movingPlatforms, levelData.spikes, levelData.enemies);
+
+    // Draw platforms
+    levelData.platforms.forEach(p => p.draw());
+
+    // Draw moving platforms
+    levelData.movingPlatforms.forEach(mp => mp.draw());
+
+    // Draw spikes
+    levelData.spikes.forEach(s => s.draw());
+
+    // Draw enemies
+    levelData.enemies.forEach(en => en.draw());
+
+    // Draw player
+    player.draw();
+
+    // Draw health bar
+    ctx.fillStyle = '#222';
+    ctx.fillRect(20, 20, 200, 20);
+    ctx.fillStyle = player.health > 50 ? '#4caf50' : (player.health > 20 ? '#f1c40f' : '#e74c3c');
+    ctx.fillRect(20, 20, 2 * player.health, 20);
+    ctx.strokeStyle = '#111';
+    ctx.strokeRect(20, 20, 200, 20);
+
+    // Draw instructions & staff info
+    ctx.fillStyle = '#eee';
+    ctx.font = '14px sans-serif';
+    ctx.fillText('Arrows/WASD: Move & Jump | Shift: Use Staff (' + player.staffType.toUpperCase() + ')', 20, 60);
+    ctx.fillText('Health: ' + Math.floor(player.health), 20, 85);
+
+    // Check level completion
+    if(checkGoal()){
+      currentLevel++;
+      if(currentLevel >= levels.length){
+        messageDisplay.textContent = "CONGRATS! You finished all levels!";
+        player.dead = true;
+      } else {
+        messageDisplay.textContent = "Level " + currentLevel + " Complete! Loading next level...";
+        loadLevel(currentLevel);
+      }
+      updateUI();
+    }
+
+    // Game over message shown in player update and restart
+    requestAnimationFrame(loop);
+  }
+
+  // Init
+  loadLevel(currentLevel);
+  updateUI();
+  loop();
+})();
+</script>
+</body>
+</html>
